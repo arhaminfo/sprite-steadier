@@ -53,3 +53,35 @@ test('100 deterministic sheets keep every visible pixel and stabilize after one 
     assert.deepEqual(alignGrid({...img,data:out},repeat),out);
   }
 });
+test('skips painted margins and separators and packs correct cells',()=>{
+  const img=sample([[0,0],[1,1],[3,1],[4,2],[5,2],[2,5],[6,6],[7,7]]);
+  const r=inspectGrid(img,2,2,1,false,{marginX:1,marginY:1,gapX:2,gapY:2,mode:'keep'});
+  assert.equal(r.outputWidth,4);
+  assert.deepEqual(r.frames.map(f=>[f.x,f.y,f.outX,f.outY]),[[1,1,0,0],[5,1,2,0],[1,5,0,2],[5,5,2,2]]);
+  assert.deepEqual([...alignGrid(img,r)].filter((v,i)=>i%4===3),[255,0,0,0,0,0,255,0,0,255,0,0,0,0,0,255]);
+});
+test('per-row baselines isolate separate actions while keep preserves jumps',()=>{
+  const img=sample([[1,0],[5,1],[1,7],[6,6]]);
+  const r=inspectGrid(img,2,2,1,false,{mode:'row'});
+  assert.deepEqual(r.frames.map(f=>f.dy),[1,0,0,1]);
+  assert.deepEqual(alignGrid(img,inspectGrid(img,2,2,1,false,{mode:'keep'})),img.data);
+});
+test('extrusion copies each frame edge and corner without leaking to neighbors',()=>{
+  const img=sample([]);
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++)img.data.set([x,y,10,255],4*(8*y+x));
+  for(const e of [1,2,8]){
+    const r=inspectGrid(img,2,2,1,false,{extrude:e}),data=alignGrid(img,r);
+    const range=n=>Math.max(0,Math.min(n,3));
+    for(const f of r.frames)for(let y=-e;y<4+e;y++)for(let x=-e;x<4+e;x++){
+      const k=((f.outY+y)*r.outputWidth+f.outX+x)*4;
+      assert.deepEqual([...data.slice(k,k+4)],[f.x+range(x),f.y+range(y),10,255]);
+    }
+  }
+});
+test('invalid layout, oversized export and wrong source fail early',()=>{
+  const img=sample([]);
+  for(const config of [{marginY:4},{gapY:1},{gapX:-2},{extrude:9},{marginX:NaN},{mode:'oops'}])
+    assert.throws(()=>inspectGrid(img,2,2,1,false,config));
+  assert.throws(()=>inspectGrid({width:8192,height:1,data:[]},1,1,1,false,{extrude:1}),/exceeds/);
+  assert.throws(()=>alignGrid({...img,width:3},inspectGrid(img,1,1)),/same source/);
+});

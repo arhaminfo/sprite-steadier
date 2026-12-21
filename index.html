@@ -29,9 +29,10 @@ nav{margin:20px 0}#speed{width:96px}#position{margin-right:auto}#strip{display:f
 #strip canvas{margin-bottom:5px;background:none}#info{margin:12px 0 20px;color:#adbdc7}#warning{color:#ffb573;overflow-wrap:anywhere}
 footer{border-top:1px solid #33404b;padding-top:16px;font-size:13px}body.over{outline:3px dashed #77e9c7;outline-offset:-5px}
 @media(max-width:700px){.tools,nav,.row{gap:9px}.views{gap:7px}figcaption{padding:8px;font-size:13px}.tools{padding:10px}header{padding:13px 0}header small{display:none}#name{width:100%}button{padding:8px 10px}}
+details{margin:-6px 0 14px}summary{cursor:pointer;color:#77e9c7}select{padding:7px;background:#212a32;border:1px solid #3a4853;color:inherit;border-radius:6px}#strip button.warn{color:#ffb573}
 </style>
 <main>
-<header><strong><i class="logo"></i>Sprite Steadier</strong><small>LOCAL ONLY &nbsp; / &nbsp; MIT &nbsp; / &nbsp; v1.0</small></header>
+<header><strong><i class="logo"></i>Sprite Steadier</strong><small>LOCAL ONLY &nbsp; / &nbsp; MIT &nbsp; / &nbsp; v1.1</small></header>
 <h1>Keep each step grounded.</h1>
 <p>Drop a transparent sprite sheet anywhere. Check the footline, then export an aligned copy.</p>
 <div class="row">
@@ -42,8 +43,16 @@ footer{border-top:1px solid #33404b;padding-top:16px;font-size:13px}body.over{ou
 <label>Columns <input id="cols" type="number" min="1" max="1024" value="6"></label>
 <label>Rows <input id="rows" type="number" min="1" max="1024" value="1"></label>
 <label>Min alpha <input id="alpha" type="number" min="1" max="255" value="1"></label>
+<label>Baseline <select id="mode"><option value="sheet">Whole sheet</option><option value="row">Per row</option><option value="keep">Keep original Y</option></select></label>
 <label><input type="checkbox" id="center"> Center horizontally</label>
 </div>
+<details id="layout"><summary>Sheet margins, gaps &amp; edge extrusion</summary>
+<div class="tools"><label>Margin X <input type="number" id="marginX" value="0" min="0" max="8192"></label>
+<label>Margin Y <input type="number" id="marginY" value="0" min="0" max="8192"></label>
+<label>Gap X <input type="number" id="gapX" value="0" min="0" max="8192"></label>
+<label>Gap Y <input type="number" id="gapY" value="0" min="0" max="8192"></label>
+<label>Extrude <input type="number" id="extrude" value="0" min="0" max="8"></label></div>
+<p>Margins apply on both sides. Gaps separate source cells. Export removes both and optionally repeats each cell's edge pixels. Sample the inner rectangles listed in the report.</p></details>
 <p role="alert" id="warning"></p>
 <div class="views">
 <figure><figcaption class="row">Original <output id="spread"></output></figcaption><canvas id="before" width="540" height="270" aria-label="Input frame"></canvas></figure>
@@ -54,7 +63,7 @@ footer{border-top:1px solid #33404b;padding-top:16px;font-size:13px}body.over{ou
 </nav>
 <div id="strip"></div>
 <div id="info" class="mono"></div>
-<footer><span>For grounded cycles. Shadows count as pixels. Alpha below the cutoff is discarded.</span><div class="row"><button id="json">Report JSON</button><button id="png" class="main">Export PNG ↓</button></div></footer>
+<footer><span>For grounded cycles. Shadows count as pixels. Alpha below the cutoff is discarded.</span><div class="row"><button id="one">Original frame PNG</button><button id="json">Report JSON</button><button id="png" class="main">Export PNG ↓</button></div></footer>
 </main>
 <script src="grid.js"></script>
 <script>
@@ -63,6 +72,7 @@ const $=id=>document.getElementById(id);
 const surface=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
 let source,aligned,report,frame=0,timer,base,request=0;
 let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+const layoutKeys=['gapX','gapY','marginX','marginY','extrude'];
 function fox(){
   request++;
   const c=surface(48*6,36), g=c.getContext('2d');
@@ -85,7 +95,8 @@ function fox(){
     r(25,5,10,10,gold);r(24,8,13,5,gold);r(28,11,10,4,fur);r(30,9,2,3,ink);r(36,10,3,2,ink);
     r(22,14,7,2,'#15b898');r(17,13,6,2,'#15b898');g.restore()
   }
-  $('cols').value=6;$('rows').value=1;$('alpha').value=1;$('center').checked=false;
+  for(const key of layoutKeys)$(key).value=0;
+  $('mode').value='sheet';$('cols').value=6;$('rows').value=1;$('alpha').value=1;$('center').checked=false;
   use(c,'fox-demo.png')
 }
 function use(canvas,name){
@@ -94,41 +105,45 @@ function use(canvas,name){
 }
 async function openSheet(file){
   if(!file)return;
-  const ticket=++request;let bitmap;
+  const ticket=++request;let bitmap;$('one').disabled=$('json').disabled=$('png').disabled=true;
   try{
     if(!/\.(png|webp)$/i.test(file.name))throw Error('Please use PNG or WebP.');
     bitmap=await createImageBitmap(file);
     if(ticket!==request)return;
-    if(bitmap.width*bitmap.height>8388608||Math.max(bitmap.width,bitmap.height)>8192)
-      throw Error('Use up to 8,388,608 pixels and 8,192 pixels per side.');
+    if(bitmap.width*bitmap.height>16777216||Math.max(bitmap.width,bitmap.height)>8192)
+      throw Error('Use up to 16,777,216 pixels and 8,192 pixels per side.');
     const c=surface(bitmap.width,bitmap.height);
     c.getContext('2d').drawImage(bitmap,0,0);use(c,file.name)
-  }catch(e){if(ticket===request)$('warning').textContent='Previous sheet retained. '+e.message}
+  }catch(e){if(ticket===request){analyze();$('warning').textContent='Previous sheet retained. '+e.message}}
   finally{bitmap?.close()}
 }
 function analyze(){
-  report=null;clearInterval(timer);$('strip').replaceChildren();
+  report=null;aligned=null;clearInterval(timer);$('one').disabled=true;$('strip').replaceChildren();
   $('png').disabled=$('json').disabled=true;
   for(const id of ['info','spread','target','position','warning'])$(id).textContent='';
   for(const id of ['before','after'])$(id).getContext('2d').clearRect(0,0,540,270);
   try{
     const {width:w,height:h}=source;
     const raw=source.getContext('2d').getImageData(0,0,w,h);
-    const a=inspectGrid(raw,+$('cols').value,+$('rows').value,+$('alpha').value,$('center').checked);
-    aligned=surface(w,h);
-    aligned.getContext('2d').putImageData(new ImageData(alignGrid(raw,a),w,h),0,0);
+    const opts=Object.fromEntries(layoutKeys.map(k=>[k,$(k).valueAsNumber]));
+    opts.mode=$('mode').value;
+    const a=inspectGrid(raw,+$('cols').value,+$('rows').value,+$('alpha').value,$('center').checked,opts);
+    aligned=surface(a.outputWidth,a.outputHeight);
+    aligned.getContext('2d').putImageData(new ImageData(alignGrid(raw,a),a.outputWidth,a.outputHeight),0,0);
     report=a;frame%=a.frames.length;
     $('spread').textContent=a.empty===a.frames.length?'No pixels':a.spread+' px drift';
     $('target').textContent=a.baseline?'Baseline '+a.baseline+' px':'Empty';
-    $('warning').textContent=a.opaque?'No transparency detected. Remove the background first.':
+    $('warning').textContent=a.opaque?'Opaque cells. Original frame export and edge extrusion still work.':
       !a.baseline?'No visible pixels. Lower the alpha cutoff.':a.edge?'Check the grid. Some artwork touches cell edges.':'';
-    $('info').textContent=a.cellWidth+' × '+a.cellHeight+' px per frame   ·   '+a.empty+' blank   ·   '+a.edge+' touching edges';
+    $('info').textContent=a.cellWidth+' × '+a.cellHeight+' px per frame   ·   '+a.empty+' blank   ·   '+a.edge+' touching edges   ·   Export '+a.outputWidth+' × '+a.outputHeight+' px';
     for(const f of a.frames){
       const btn=document.createElement('button'), c=surface(90,53);
       draw(c,source,f,false);btn.append(c, String(f.index+1).padStart(2,'0')+' '+(f.bounds?'↓'+f.dy:'—'));
+      btn.title=f.touchesEdge?'Artwork touches an edge':f.bounds?'Frame '+(f.index+1):'Blank cell';
+      if(f.touchesEdge||!f.bounds)btn.className='warn';
       btn.onclick=()=>jump(f.index);$('strip').append(btn)
     }
-    $('json').disabled=false;$('png').disabled=!a.baseline||a.opaque;
+    $('one').disabled=$('json').disabled=false;$('png').disabled=!a.baseline;
     render();schedule()
   }catch(e){$('warning').textContent=e.message}
 }
@@ -137,15 +152,16 @@ function draw(c,img,f,guide){
   const scale=Math.min((c.width-12)/w,(c.height-14)/h),dw=Math.round(w*scale),dh=Math.round(h*scale);
   const x=Math.floor((c.width-dw)/2),y=Math.floor((c.height-dh)/2);
   g.clearRect(0,0,c.width,c.height);g.imageSmoothingEnabled=false;
-  g.drawImage(img,f.x,f.y,w,h,x,y,dw,dh);
-  if(guide&&report.baseline){
-    g.fillStyle='#77e9c795';g.fillRect(0,y+Math.round(report.baseline*dh/h),c.width,1);
-    if(img===source&&f.dy){g.fillStyle='#ffb573';g.fillRect(x,y+Math.round((report.baseline-f.dy)*dh/h),dw,1)}
+  g.drawImage(img,img===source?f.x:f.outX,img===source?f.y:f.outY,w,h,x,y,dw,dh);
+  if(guide&&f.target){
+    g.fillStyle='#77e9c795';g.fillRect(0,y+Math.round(f.target*dh/h),c.width,1);
+    if(img===source&&f.dy){g.fillStyle='#ffb573';g.fillRect(x,y+Math.round((f.target-f.dy)*dh/h),dw,1)}
   }
 }
 function render(){
   if(!report)return;
   const f=report.frames[frame];
+  $('target').textContent=f.target===null?'Original Y':f.target?'Baseline '+f.target+' px':'Empty';
   draw($('before'),source,f,true);draw($('after'),aligned,f,true);
   $('position').textContent='Frame '+(frame+1)+' / '+report.frames.length+'   ·   '+(f.bounds?'Δx '+f.dx+'   Δy '+f.dy:'blank');
   $('strip').querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -165,6 +181,13 @@ function save(blob,name){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
+$('one').onclick=()=>{
+  playing=false;schedule();
+  const {x,y}=report.frames[frame],w=report.cellWidth,h=report.cellHeight;
+  const c=surface(w,h),name=base+'-frame-'+String(frame+1).padStart(3,'0')+'.png';
+  c.getContext('2d').drawImage(source,x,y,w,h,0,0,w,h);
+  c.toBlob(b=>save(b,name))
+};
 $('png').onclick=()=>{const name=base+'-aligned.png';aligned.toBlob(b=>save(b,name))};
 $('json').onclick=()=>save(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),base+'-report.json');
 $('open').onclick=()=>$('file').click();
@@ -172,7 +195,7 @@ $('file').onchange=e=>{openSheet(e.target.files[0]);e.target.value=''};
 $('play').onclick=()=>{playing=!playing;schedule()};
 $('prev').onclick=()=>jump(frame-1);$('next').onclick=()=>jump(frame+1);
 $('demo').onclick=fox;$('speed').oninput=schedule;
-for(const id of ['cols','rows','center','alpha'])$(id).onchange=analyze;
+for(const id of ['cols','rows','center','alpha','mode',...layoutKeys])$(id).onchange=analyze;
 window.ondragover=e=>{e.preventDefault();document.body.classList.add('over')};
 window.ondragleave=()=>document.body.classList.remove('over');
 window.ondrop=e=>{e.preventDefault();document.body.classList.remove('over');openSheet(e.dataTransfer.files[0])};
