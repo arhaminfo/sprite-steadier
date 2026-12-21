@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprite Steadier · Check and align sprite sheets</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101419;color:#edf2f3;font:15px/1.5 system-ui,sans-serif;color-scheme:dark}
+main{width:min(1140px,94%);margin:auto;padding-bottom:40px}
+header,.row,footer,.tools,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}header{padding:24px 0;border-bottom:1px solid #344049}
+strong{display:flex;align-items:center;font-size:21px;letter-spacing:-.8px;gap:12px}
+.logo{width:28px;height:28px;display:inline-block;background:#76ebc7;clip-path:polygon(0 0,37% 0,37% 25%,25% 25%,25% 75%,37% 75%,37% 100%,0 100%,0 0,100% 0,100% 100%,63% 100%,63% 75%,75% 75%,75% 25%,63% 25%,63% 0)}
+.mono,output,small{font:12px/1.6 ui-monospace,Consolas,monospace;letter-spacing:.06em}
+small,footer,p,label{color:#adbcc9}h1{font-size:clamp(25px,4vw,44px);letter-spacing:-.05em;line-height:1.15;margin:30px 0 8px}
+p{margin:4px 0 18px}button,input{font:inherit}button,input[type=number]{border:1px solid #3a4853;border-radius:7px;background:#212a32;color:#eef5f6;padding:9px 15px}
+button{font-size:14px;font-weight:600;cursor:pointer}button:hover,button:focus-visible{border-color:#77e9c7}button:disabled{opacity:.45;cursor:default}
+button.main{color:#0e2c25;background:#77e9c7;border-color:#77e9c7}button.main:hover{background:#affae0}
+.tools{background:#192026;padding:14px 18px;border:1px solid #343e47;border-radius:10px;gap:20px;margin:10px 0 18px}
+label{display:flex;align-items:center;gap:7px;font-size:14px}input[type=number]{width:74px;padding:6px 7px}input{accent-color:#77e9c7}
+#name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;margin-right:auto}
+.views{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+figure{margin:0;border:1px solid #35424c;border-radius:12px;overflow:hidden;background:#171e25}
+figcaption{padding:12px 17px;font-weight:650;border-bottom:1px solid #35424c}
+canvas{display:block;width:100%;background:linear-gradient(#8db4cc0d 1px,transparent 1px),linear-gradient(90deg,#8db4cc0d 1px,transparent 1px),#151b22;background-size:22px 22px;image-rendering:pixelated}
+output,.teal{color:#77e9c7}#spread{color:#ffb573}
+nav{margin:20px 0}#speed{width:96px}#position{margin-right:auto}#strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}
+#strip button{padding:5px;min-width:78px;flex:1;font:12px monospace;color:#b8c5cb}
+#strip button[aria-current=true]{border-color:#77e9c7;color:#77e9c7;background:#21463c}
+#strip canvas{margin-bottom:5px;background:none}#info{margin:12px 0 20px;color:#adbdc7}#warning{color:#ffb573;overflow-wrap:anywhere}
+footer{border-top:1px solid #33404b;padding-top:16px;font-size:13px}body.over{outline:3px dashed #77e9c7;outline-offset:-5px}
+@media(max-width:700px){.tools,nav,.row{gap:9px}.views{gap:7px}figcaption{padding:8px;font-size:13px}.tools{padding:10px}header{padding:13px 0}header small{display:none}#name{width:100%}button{padding:8px 10px}}
+</style>
+<main>
+<header><strong><i class="logo"></i>Sprite Steadier</strong><small>LOCAL ONLY &nbsp; / &nbsp; MIT &nbsp; / &nbsp; v1.0</small></header>
+<h1>Keep each step grounded.</h1>
+<p>Drop a transparent sprite sheet anywhere. Check the footline, then export an aligned copy.</p>
+<div class="row">
+<button class="main" id="open">＋ Open sheet</button><input type="file" hidden id="file" accept="image/png,image/webp">
+<span class="mono" id="name"></span><button id="demo">Load fox demo</button>
+</div>
+<div class="tools">
+<label>Columns <input id="cols" type="number" min="1" max="1024" value="6"></label>
+<label>Rows <input id="rows" type="number" min="1" max="1024" value="1"></label>
+<label>Min alpha <input id="alpha" type="number" min="1" max="255" value="1"></label>
+<label><input type="checkbox" id="center"> Center horizontally</label>
+</div>
+<p role="alert" id="warning"></p>
+<div class="views">
+<figure><figcaption class="row">Original <output id="spread"></output></figcaption><canvas id="before" width="540" height="270" aria-label="Input frame"></canvas></figure>
+<figure><figcaption class="row">Aligned <output id="target"></output></figcaption><canvas id="after" width="540" height="270" aria-label="Aligned frame"></canvas></figure>
+</div>
+<nav aria-label="Preview controls"><button id="play">Pause</button><button id="prev" aria-label="Previous frame">←</button><button id="next" aria-label="Next frame">→</button>
+<span class="mono" id="position"></span><label><input type="range" min="1" max="24" value="7" id="speed" aria-label="Animation speed"><output id="fps">7 FPS</output></label>
+</nav>
+<div id="strip"></div>
+<div id="info" class="mono"></div>
+<footer><span>For grounded cycles. Shadows count as pixels. Alpha below the cutoff is discarded.</span><div class="row"><button id="json">Report JSON</button><button id="png" class="main">Export PNG ↓</button></div></footer>
+</main>
+<script src="grid.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const surface=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+let source,aligned,report,frame=0,timer,base,request=0;
+let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+function fox(){
+  request++;
+  const c=surface(48*6,36), g=c.getContext('2d');
+  const ink='#402836',gold='#ff903d',red='#ce4c25',fur='#fff0cc';
+  for(let i=0;i<6;i++){
+    g.save();g.translate(i*48+3,4+[0,4,1,6,3,2][i]);
+    function r(x,y,w,h,col){g.fillStyle=col;g.fillRect(x,y,w,h)}
+    for(let j=0;j<12;j++){
+      let y=Math.round(6+Math.sin(i*Math.PI/3)*2+7*Math.sin(j/8));
+      r(j+1,y,j<3?3:4,j<2?4:7,ink);r(j+2,y+1,2,j<2?2:5,j<5?fur:red)
+    }
+    for(let k=0;k<4;k++){
+      let shift=Math.sin(i*Math.PI/3+(k===0||k===3?0:Math.PI));
+      let x=14+k%2*10+Math.round(shift*4),y=22-(shift>.45?3:0);
+      r(x,16,3,y-14,ink);r(x,y,5,2,ink);r(x,16,3,y-17,k<2?red:gold)
+    }
+    r(11,10,17,10,ink);r(13,9,13,12,ink);r(12,11,15,8,gold);r(14,10,10,8,gold);
+    r(17,17,10,3,fur);r(24,13,6,6,fur);r(24,4,12,12,ink);r(23,7,15,7,ink);
+    for(const x of [24,32]){r(x,1,4,6,ink);r(x+1,3,2,3,red)}
+    r(25,5,10,10,gold);r(24,8,13,5,gold);r(28,11,10,4,fur);r(30,9,2,3,ink);r(36,10,3,2,ink);
+    r(22,14,7,2,'#15b898');r(17,13,6,2,'#15b898');g.restore()
+  }
+  $('cols').value=6;$('rows').value=1;$('alpha').value=1;$('center').checked=false;
+  use(c,'fox-demo.png')
+}
+function use(canvas,name){
+  source=canvas;base=name.replace(/\.[^.]+$/,'');frame=0;
+  $('name').textContent=name+'  ·  '+canvas.width+' × '+canvas.height+' px';analyze()
+}
+async function openSheet(file){
+  if(!file)return;
+  const ticket=++request;let bitmap;
+  try{
+    if(!/\.(png|webp)$/i.test(file.name))throw Error('Please use PNG or WebP.');
+    bitmap=await createImageBitmap(file);
+    if(ticket!==request)return;
+    if(bitmap.width*bitmap.height>8388608||Math.max(bitmap.width,bitmap.height)>8192)
+      throw Error('Use up to 8,388,608 pixels and 8,192 pixels per side.');
+    const c=surface(bitmap.width,bitmap.height);
+    c.getContext('2d').drawImage(bitmap,0,0);use(c,file.name)
+  }catch(e){if(ticket===request)$('warning').textContent='Previous sheet retained. '+e.message}
+  finally{bitmap?.close()}
+}
+function analyze(){
+  report=null;clearInterval(timer);$('strip').replaceChildren();
+  $('png').disabled=$('json').disabled=true;
+  for(const id of ['info','spread','target','position','warning'])$(id).textContent='';
+  for(const id of ['before','after'])$(id).getContext('2d').clearRect(0,0,540,270);
+  try{
+    const {width:w,height:h}=source;
+    const raw=source.getContext('2d').getImageData(0,0,w,h);
+    const a=inspectGrid(raw,+$('cols').value,+$('rows').value,+$('alpha').value,$('center').checked);
+    aligned=surface(w,h);
+    aligned.getContext('2d').putImageData(new ImageData(alignGrid(raw,a),w,h),0,0);
+    report=a;frame%=a.frames.length;
+    $('spread').textContent=a.empty===a.frames.length?'No pixels':a.spread+' px drift';
+    $('target').textContent=a.baseline?'Baseline '+a.baseline+' px':'Empty';
+    $('warning').textContent=a.opaque?'No transparency detected. Remove the background first.':
+      !a.baseline?'No visible pixels. Lower the alpha cutoff.':a.edge?'Check the grid. Some artwork touches cell edges.':'';
+    $('info').textContent=a.cellWidth+' × '+a.cellHeight+' px per frame   ·   '+a.empty+' blank   ·   '+a.edge+' touching edges';
+    for(const f of a.frames){
+      const btn=document.createElement('button'), c=surface(90,53);
+      draw(c,source,f,false);btn.append(c, String(f.index+1).padStart(2,'0')+' '+(f.bounds?'↓'+f.dy:'—'));
+      btn.onclick=()=>jump(f.index);$('strip').append(btn)
+    }
+    $('json').disabled=false;$('png').disabled=!a.baseline||a.opaque;
+    render();schedule()
+  }catch(e){$('warning').textContent=e.message}
+}
+function draw(c,img,f,guide){
+  const g=c.getContext('2d'),w=report.cellWidth,h=report.cellHeight;
+  const scale=Math.min((c.width-12)/w,(c.height-14)/h),dw=Math.round(w*scale),dh=Math.round(h*scale);
+  const x=Math.floor((c.width-dw)/2),y=Math.floor((c.height-dh)/2);
+  g.clearRect(0,0,c.width,c.height);g.imageSmoothingEnabled=false;
+  g.drawImage(img,f.x,f.y,w,h,x,y,dw,dh);
+  if(guide&&report.baseline){
+    g.fillStyle='#77e9c795';g.fillRect(0,y+Math.round(report.baseline*dh/h),c.width,1);
+    if(img===source&&f.dy){g.fillStyle='#ffb573';g.fillRect(x,y+Math.round((report.baseline-f.dy)*dh/h),dw,1)}
+  }
+}
+function render(){
+  if(!report)return;
+  const f=report.frames[frame];
+  draw($('before'),source,f,true);draw($('after'),aligned,f,true);
+  $('position').textContent='Frame '+(frame+1)+' / '+report.frames.length+'   ·   '+(f.bounds?'Δx '+f.dx+'   Δy '+f.dy:'blank');
+  $('strip').querySelector('[aria-current]')?.removeAttribute('aria-current');
+  $('strip').children[frame].setAttribute('aria-current','true')
+}
+function schedule(){
+  clearInterval(timer);$('play').textContent=playing?'Pause':'Play';$('fps').textContent=$('speed').value+' FPS';
+  if(playing&&report)timer=setInterval(()=>{frame=(frame+1)%report.frames.length;render()},1000/+$('speed').value)
+}
+function jump(i){
+  if(!report)return;
+  playing=false;frame=(i+report.frames.length)%report.frames.length;render();schedule();
+  $('strip').children[frame].scrollIntoView({block:'nearest',inline:'nearest'})
+}
+function save(blob,name){
+  if(!blob){$('warning').textContent='Could not encode this size. Try a smaller sheet.';return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+$('png').onclick=()=>{const name=base+'-aligned.png';aligned.toBlob(b=>save(b,name))};
+$('json').onclick=()=>save(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),base+'-report.json');
+$('open').onclick=()=>$('file').click();
+$('file').onchange=e=>{openSheet(e.target.files[0]);e.target.value=''};
+$('play').onclick=()=>{playing=!playing;schedule()};
+$('prev').onclick=()=>jump(frame-1);$('next').onclick=()=>jump(frame+1);
+$('demo').onclick=fox;$('speed').oninput=schedule;
+for(const id of ['cols','rows','center','alpha'])$(id).onchange=analyze;
+window.ondragover=e=>{e.preventDefault();document.body.classList.add('over')};
+window.ondragleave=()=>document.body.classList.remove('over');
+window.ondrop=e=>{e.preventDefault();document.body.classList.remove('over');openSheet(e.dataTransfer.files[0])};
+fox()
+</script>
+</html>
